@@ -6,7 +6,22 @@ Each pot has a fixed identifier, a root-zone probe, a mapped outlet and an indep
 
 ## Local field engine
 
-A pot-specific water balance and Kalman filter estimate storage in millilitres. Ridge regression learns the remaining 30-minute error on measured no-water intervals. A probe-only model and a robot-assisted model face independent release checks. Verified water deliveries update the per-pot retention estimate. If evidence is uncertain, the engine withholds a proposed volume.
+Start by commissioning one pot. The private engine needs real measurements from a calibrated probe, a greenhouse station with irradiance in W/m², a scale and an isolated, metered outlet. The robot can add matched visits. The BH1750 measures illuminance in lux and cannot supply the irradiance input.
+
+| Step | What the local tomato twin does |
+| --- | --- |
+| 1. [Stage](docs/tomato.md) | Binds a manually confirmed tomato stage to the cultivar, cycle, transplant date and its own calibration. |
+| 2. [Water loss](docs/tomato.md) | Uses measured vapour pressure deficit, irradiance and canopy area to estimate evapotranspiration. |
+| 3. [Per-pot learning](docs/tomato.md) | Updates the loss coefficients with bounded recursive least squares using reviewed weighing intervals. |
+| 4. [Probe checks](docs/monitor.md) | Tests Kalman innovations, cumulative deviations and repeated ADC counts. |
+| 5. [Independent checks](docs/field.md) | Compares calibrated storage to held-out pot weighings. A failed reference blocks volume review. |
+| 6. [Alternatives](docs/planning.md) | Compares no water, one immediate pulse and a possible delayed pulse where feasible. |
+| 7. [Planning](docs/planning.md) | Recomputes a constrained, metered first step on each qualified reading. |
+| 8. [Uncertainty](docs/monitor.md) | Recalculates forecast margins from measured outcomes, with the validated release margin as a floor. |
+| 9. [Explanation](docs/hybrid.md) | Shows the physical balance, signed model contributions, limits and evidence behind a decision. |
+| 10. [Model monitoring](docs/monitor.md) | Scores future endpoints, holds on drift and supports a reviewed rollback. |
+
+The local engine uses `pt-engine/v2`. Version 1 observations and reviews remain in the private ledger. Register the tomato profile and refit before reviewing new volumes. The implementation has no claim of measured forecasting accuracy, water savings or agronomic benefit until the field trial is complete.
 
 Start with the [commissioning guide](docs/field.md), [forecast validation](docs/hybrid.md) and [watering review rules](docs/advice.md). No sample farm, model weights, default crop thresholds or simulated readings are included. All field functions require real, locally recorded evidence. No part of the dashboard controls hardware.
 
@@ -39,7 +54,9 @@ flowchart TD
     M --> C["Collector and validation"]
     C --> D["SQLite event ledger"]
     D --> E["Per-pot field engine"]
-    W["Reviewed calibration and measured deliveries"] --> E
+    W["Crop, climate, weighings and deliveries"] --> D
+    E --> S["Logged decisions and later outcomes"]
+    S --> E
     E --> L["Local Streamlit"]
     D --> L
     D --> G["Read-only export service"]
@@ -60,9 +77,9 @@ A field recording can be reviewed in **Pipeline** without a running gateway. The
 
 - A valid probe observation remains fresh for two minutes and a valid visit for ten minutes. These are first-pilot limits. All device times are UTC. Display times use Indian Standard Time.
 - An invalid sensor reading or a missed visit remains visible. No previous value silently replaces it. Out-of-order observations enter history without displacing newer readings.
-- The moisture percentage is a probe index. Storage estimates require a separate reviewed per-pot conversion. The engine never supplies a growth stage or disease diagnosis.
+- The moisture percentage is a probe index. Storage estimates require a separate reviewed per-pot conversion. An operator records the observed tomato stage. The engine never infers a stage or diagnoses a disease.
 - The public feed and uploaded files support observation only. Local forecasts require a validated model released against the current profile. The original [offline baseline module](docs/forecasts.md) remains available for separate comparisons.
-- A local recommendation requires a validated forecast, explicit limits, adequate measured responses and an uncertainty check. Watering, pump interlocks and robot navigation remain external to this software.
+- A local volume requires a logged, validated forecast, explicit limits, independent scale checks, verified responses and a unique feasible immediate choice. Watering, pump interlocks and robot navigation remain external to this software.
 
 ## Engineering checks
 

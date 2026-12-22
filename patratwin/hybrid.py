@@ -77,6 +77,7 @@ class Prediction:
     margin_ml: float
     variant: str
     validated: bool
+    terms_ml: dict[str, float]
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,6 +156,31 @@ def _features(f: Features, robot: bool) -> list[float]:
     if visit is None:
         raise ValueError("A matched robot visit is required")
     return fixed + visit
+
+
+def _terms(
+    features: Features, physics_ml: float, intercept: float, weights: tuple[float, ...], robot: bool
+) -> dict[str, float]:
+    """Use identical named contributions for fitting reports and live forecasts."""
+    names = (
+        "moisture_index",
+        "change_15m",
+        "change_30m",
+        "hour_sin",
+        "hour_cos",
+        "hours_since_water",
+        "last_delivery",
+    )
+    if robot:
+        names += ("air_c", "rh_pct", "light_klx", "leaf_minus_air_c", "visit_age_min")
+    terms = {"physics": _finite(physics_ml), "intercept": intercept}
+    terms.update(
+        {
+            name: _finite(w * x, signed=True)
+            for name, w, x in zip(names, weights, _features(features, robot), strict=True)
+        }
+    )
+    return terms
 
 
 def _ridge(x: np.ndarray, y: np.ndarray) -> tuple[float, tuple[float, ...]]:
@@ -278,11 +304,11 @@ class Model:
         model, total, robot = self._probe, test.retained, False
         if self._robot and self._robot.passes(test.matched) and features.visit() is not None:
             model, total, robot = self._robot, test.matched, True
-        correction = sum(
-            w * x for w, x in zip(model.weights, _features(features, robot), strict=True)
+        terms = _terms(features, physics_ml, model.intercept, model.weights, robot)
+        ml = _finite(sum(terms.values()))
+        return Prediction(
+            ml, model.margin_ml, "robot" if robot else "probe", model.passes(total), terms
         )
-        ml = _finite(_finite(physics_ml) + model.intercept + correction)
-        return Prediction(ml, model.margin_ml, "robot" if robot else "probe", model.passes(total))
 
     def to_dict(self) -> dict:
         return {
@@ -344,11 +370,7 @@ def _score(
         return np.array(
             [
                 r.observed_ml
-                - (
-                    r.physics_ml
-                    + intercept
-                    + sum(w * x for w, x in zip(weights, _features(r.features, robot), strict=True))
-                )
+                - sum(_terms(r.features, r.physics_ml, intercept, weights, robot).values())
                 for r in rows
             ]
         )
