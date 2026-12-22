@@ -4,10 +4,13 @@ import base64
 import html
 from datetime import UTC, datetime
 from functools import lru_cache
+from math import isfinite
 from pathlib import Path
 
 import streamlit as st
 
+from . import evidence
+from .engine import Assessment, assess
 from .sources import Batch, SourceError, csv_bytes, parse
 from .twins import IST, PLANTS, Twin, captured
 
@@ -37,6 +40,9 @@ def badge(label: str):
         "Stale visit": "warn",
         "Missed view": "warn",
         "Invalid probe": "bad",
+        "On hold": "warn",
+        "Local review": "warn",
+        "Monitor": "good",
     }.get(label, "")
     return f'<span class="pt-badge {tone}">{html.escape(label)}</span>'
 
@@ -93,7 +99,104 @@ def change_page(page: str):
     st.session_state.page = page
 
 
-def greenhouse(twins: list[Twin], batch: Batch):
+def _assessment(twin: Twin, path: str) -> Assessment:
+    """Assess only the current local observation, without caching a prior decision."""
+    if not path:
+        return Assessment(
+            twin.plant,
+            "Forecast and dose review require a verified local ledger. "
+            "Public feeds and file reviews show observations only.",
+        )
+    if not twin.probes:
+        return Assessment(twin.plant, f"Waiting for a local reading from {twin.channel}.")
+    if twin.moisture is None:
+        return Assessment(
+            twin.plant, "Check the probe. A valid reading within two minutes is required."
+        )
+    failure = Assessment(
+        twin.plant, "Local evidence could not be verified. Check the field ledger."
+    )
+    try:
+        probe_id = twin.probes[0]["event_id"]
+        with evidence.ledger(path) as db:
+            view = assess(db, twin.plant, twin.now, expected_probe=probe_id)
+        if view.plant != twin.plant or view.status not in {"hold", "monitor", "review"}:
+            return failure
+        if view.status != "hold" and view.probe_id != probe_id:
+            return failure
+        if view.status == "review":
+            if view.dose_ml is None or not isfinite(view.dose_ml) or view.dose_ml <= 0:
+                return failure
+            if view.dose_ml < 0.1:
+                return Assessment(twin.plant, "The proposed volume is below display precision.")
+        return view
+    except Exception:
+        # Do not expose a local path, evidence payload or database exception to the UI.
+        return failure
+
+
+def _field_status(view: Assessment) -> str:
+    return {"hold": "On hold", "monitor": "Monitor", "review": "Local review"}[view.status]
+
+
+def _forecast_text(view: Assessment) -> str:
+    return f"{view.forecast_ml:.1f} mL" if view.forecast_ml is not None else "Withheld"
+
+
+def _explain_engine():
+    with st.expander("How the local digital twin works"):
+        st.markdown(
+            "**Water balance** accounts for inflow, drainage and evapotranspiration.  \n"
+            "**State estimation** combines that balance with calibrated probe readings.  \n"
+            "**Hybrid prediction** learns from measured errors to estimate storage after "
+            "30 minutes without watering.  \n"
+            "**Uncertainty checks** withhold a volume when the evidence is ambiguous.  \n"
+            "**Response learning** updates each pot’s retention estimate after verified deliveries."
+        )
+        st.caption("This dashboard cannot approve watering or send a command.")
+
+
+def _field_record(twin: Twin, path: str):
+    view = _assessment(twin, path)
+    with st.container(border=True):
+        head(twin.plant + "   /   Field assessment", _field_status(view))
+        state, prediction = st.columns(2)
+        with state:
+            rows = {
+                "Calibration profile": view.profile_id or "Unverified",
+                "Estimated storage": f"{view.estimate_ml:.1f} mL"
+                if view.estimate_ml is not None
+                else "—",
+                "State uncertainty · SD": f"{view.sd_ml:.2f} mL" if view.sd_ml is not None else "—",
+                "Usable responses": view.count if view.count is not None else "—",
+                "Net retention": f"{view.gain:.1%}" if view.gain is not None else "—",
+            }
+            lines(rows)
+        with prediction:
+            model = {"probe": "Probe", "robot": "Probe + robot"}.get(view.variant, "—")
+            rows = {
+                "30 min without watering": _forecast_text(view),
+                "Storage range": f"{view.low_ml:.1f}–{view.high_ml:.1f} mL"
+                if view.low_ml is not None and view.high_ml is not None
+                else "—",
+                "Model inputs": model,
+                "Forecast for · IST": datetime.fromisoformat(view.forecast_for)
+                .astimezone(IST)
+                .strftime("%d %b, %H:%M:%S")
+                if view.forecast_for
+                else "—",
+            }
+            if view.status == "review":
+                # Floor to tenths using the exact binary fraction, never round a volume up.
+                numerator, denominator = view.dose_ml.as_integer_ratio()
+                whole, tenth = divmod(numerator * 10 // denominator, 10)
+                rows["Candidate for review only"] = f"{whole}.{tenth} mL"
+            lines(rows)
+        box(_field_status(view), view.reason)
+        _explain_engine()
+
+
+def greenhouse(twins: list[Twin], batch: Batch, local_path: str = ""):
     summary(twins, batch)
     current = st.session_state.get("selected", "P5")
     left, right = st.columns([1.56, 1], gap="medium")
@@ -125,33 +228,20 @@ def greenhouse(twins: list[Twin], batch: Batch):
             + "</b></div>"
         )
     twin = next(p for p in twins if p.plant == current)
+    view = _assessment(twin, local_path)
     with right, st.container(border=True, key="panel"):
         head(twin.plant + " overview", twin.status)
         st.caption(f"Probe {twin.channel}   /   Valve {twin.valve}   /   Mapping v1")
         probe = twin.probes[0] if twin.probes else None
         lines(
             {
-                "Root-zone moisture": f"{twin.moisture:.1f}%" if twin.moisture is not None else "—",
+                "Moisture index": f"{twin.moisture:.1f}%" if twin.moisture is not None else "—",
                 "Last probe · IST": time_text(probe) if probe else "No sample",
                 "Observer R01": twin.visit_status,
-                "30 min forecast": "Unavailable",
+                "30 min without watering": _forecast_text(view),
             }
         )
-        if not probe:
-            box(
-                "Waiting for the first measurement",
-                f"F01 must send a calibrated reading for {twin.channel}. No value is assumed before it arrives.",
-            )
-        elif twin.moisture is None:
-            box(
-                "Check the probe",
-                "The latest observation is invalid or more than two minutes old. Previous readings remain in the event log.",
-            )
-        else:
-            box(
-                "Observation only",
-                "A valid probe reading is available. Forecasts require a validated field model and a confirmed water history.",
-            )
+        box("Field assessment · " + _field_status(view), view.reason)
         st.button(
             "Open plant record" if twin.probes or twin.visits else "Connect a data source",
             type="primary",
@@ -164,6 +254,7 @@ def greenhouse(twins: list[Twin], batch: Batch):
     ]
     if attention:
         st.warning("Check probes   /   " + "   ·   ".join(attention))
+    _explain_engine()
 
 
 def choose(twins: list[Twin]):
@@ -173,7 +264,7 @@ def choose(twins: list[Twin]):
     return next(t for t in twins if t.plant == plant)
 
 
-def record(twins: list[Twin]):
+def record(twins: list[Twin], local_path: str = ""):
     p = choose(twins)
     left, right = st.columns(2)
     with left, st.container(border=True):
@@ -219,6 +310,7 @@ def record(twins: list[Twin]):
                     }
                 )
             lines(data)
+    _field_record(p, local_path)
     with st.container(border=True, key="deck"):
         head("Recorded moisture")
         pairs = [
@@ -241,9 +333,6 @@ def record(twins: list[Twin]):
             st.caption("Each dot is a recorded sample. Missing readings are left blank.")
         else:
             st.caption("The chart appears after two valid measurements for this pot.")
-        st.caption(
-            "Prediction and watering remain disabled. This public dashboard cannot send commands."
-        )
 
 
 def history(batch: Batch):

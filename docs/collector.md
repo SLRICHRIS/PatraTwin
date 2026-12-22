@@ -2,6 +2,8 @@
 
 Run this process on the greenhouse computer beside the broker and the SQLite ledger. Keep its credentials on that computer. The [Streamlit application](deployment.md) reads the ledger locally or uses the separate [HTTPS feed](feed.md). The collector subscribes to observations only. It cannot issue pump, valve or drive commands.
 
+Restarting this collector adds the `collector_events` origin table to an existing ledger. Only new broker observations obtain an entry. See [local field setup](field.md) for the separate calibration and response workflow.
+
 ## Broker and device setup
 
 1. Configure a dedicated MQTT 5 broker listener on the private network with a server certificate matching its DNS hostname, TLS 1.2 or newer, password authentication and anonymous access disabled. Restrict access to the greenhouse network. Disable retained publications on this broker and set the message payload limit to 4,096 bytes. The collector also advertises an 8,192-byte MQTT packet limit including protocol overhead.

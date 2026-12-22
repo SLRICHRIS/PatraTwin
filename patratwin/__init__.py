@@ -1,1 +1,1 @@
-"""PatraTwin greenhouse telemetry and observation-only digital twins."""
+"""PatraTwin greenhouse telemetry and advisory-only root-zone digital twins."""
