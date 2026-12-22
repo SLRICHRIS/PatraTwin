@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 190" fill="none" aria-hidden="true">
+<defs>
+ <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse"><path d="M0 26V0H26" stroke="#94bcb0" stroke-opacity=".2"/></pattern>
+ <path id="leaf" d="M0 0 Q-5 -30 12 -39L13 -30 29 -50 32 -41Q47 -53 62 -48L55 -34 65 -36Q60 -20 44 -15L48 -11 31 -6 35 -1Q19 5 0 0" fill="currentColor"/>
+ <g id="frond"><use href="#leaf"/><path d="M0 0Q34 -22 57 -44M20 -13L20 -27M31 -21L47 -24" stroke="#123F35" stroke-opacity=".55" stroke-width="1.5"/></g>
+ <g id="fruit">
+ <path d="M2 -21C26 -34 40 -7 26 13S-4 32 -22 16 -27 -31 2 -21" fill="#F17647"/>
+ <path d="M-21 0Q-21 -12 -10 -14" stroke="#FFBE82" stroke-linecap="round" stroke-width="4"/>
+ <path d="M2 -21l-18 4L-4 -25l-7 -6 14 6 13 -7 -7 8 11 6 -14 -3 -6 9z" fill="#87BD75"/>
+ </g>
+</defs>
+<path fill="url(#grid)" d="M0 0h480v190H0z"/>
+<g stroke="#84BEA7" stroke-width="1.3" opacity=".53">
+ <path d="M16 168V78L107 20H318L410 78V168H16M16 78H410M107 20L203 78V168M53 168V78L137 20M89 168V78L174 20M253 168V78L161 20M363 168V78L272 20M8 168H461M16 133H375"/>
+ <path d="M106 114V167M161 114V167M106 114H161M135 114V168M104 186H357" stroke-dasharray="3 5"/>
+</g>
+<g stroke="#8DCA83" stroke-width="4" stroke-linecap="round"><path d="M306 194Q334 133 308 97T329 -12M314 115Q260 73 240 94M310 75Q360 19 385 46M324 141Q382 78 391 101M308 39L268 26"/></g>
+<use href="#frond" color="#55A37C" transform="translate(322 147) scale(-1 1) rotate(-5)"/>
+<use href="#frond" color="#ACD484" transform="translate(310 90) scale(-.94 .94) rotate(11)"/>
+<use href="#frond" color="#66B282" transform="translate(272 84) scale(-.9 .9) rotate(-21)"/>
+<use href="#frond" color="#B8DF86" transform="translate(323 140) rotate(4) scale(.83)"/>
+<use href="#frond" color="#83BF76" transform="translate(304 42) scale(-.8 .8) rotate(-12)"/>
+<use href="#frond" color="#489973" transform="translate(309 81) rotate(35) scale(1.1)"/>
+<use href="#frond" color="#9BD58A" transform="translate(322 60) rotate(-12) scale(.84)"/>
+<use href="#frond" color="#569D70" transform="translate(372 40) rotate(49) scale(.82)"/>
+<use href="#fruit" transform="translate(241 109) scale(.75)"/>
+<use href="#fruit" transform="translate(387 66) scale(.93)"/>
+<use href="#fruit" transform="translate(393 130) scale(1.1)"/>
+<use href="#frond" color="#66B282" transform="translate(318 162) rotate(49) scale(.95)"/>
+<use href="#frond" color="#95C870" transform="translate(315 171) scale(-1 1) rotate(28)"/>
+</svg>

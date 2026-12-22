@@ -1,0 +1,85 @@
+/* Native widgets keep their accessible labels and keyboard interaction. */
+:root { --pine:#123d32; --ink:#143e34; --sub:#506e64; --line:#dce6df; --green:#12634e; }
+.stMainBlockContainer {max-width:1310px; padding: 2.2rem 2.1rem 3rem}
+header[data-testid=stHeader] {background:transparent; height:1.85rem;}
+[data-testid=stToolbar]{top:0}
+[data-testid=stAppViewBlockContainer]{padding-top:2.2rem}
+.stApp button {font-weight:600}
+.stApp h1,.stApp h2,.stApp h3{letter-spacing:-.035em;color:var(--ink);}
+.stApp h3{font-size:1.22rem;line-height:1.25;padding:0;margin:0;}
+.pt-hero{border-radius:20px; padding:23px 30px; background:linear-gradient(100deg,#123f34,#115543); position:relative;overflow:hidden; color:white; isolation:isolate;}
+.pt-hero img{position:absolute;right:1%;height:110%;top:-5%;z-index:-1;width:auto;}
+.pt-hero .wordmark{font-size:35px;font-weight:740;letter-spacing:-1.45px;color:white;line-height:1.13;margin:9px 0 6px}
+.pt-hero .sub{font-size:15px;color:#d8eee3;line-height:1.4}
+.pt-hero .cap,.pt-overline{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.45px;color:#bce3c4}
+.pt-overline{color:var(--sub)}
+.pt-count{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;border:1px solid var(--line);border-radius:15px;background:white;padding:16px 4px;}
+.pt-count>div{padding:0 21px;border-right:1px solid var(--line)}
+.pt-count>div:last-child{border:0}
+.pt-count span{font-size:13px;color:var(--sub);font-weight:500}
+.pt-count strong{display:block;margin-top:3px;font-size:22px;letter-spacing:-.65px;line-height:1.2;color:var(--ink)}
+.pt-count small{font-weight:500;font-size:16px;color:var(--sub)}
+.pt-head{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.pt-head .heading{font-weight:720;font-size:1.25rem;letter-spacing:-.48px}
+.pt-note{color:var(--sub);font-size:14px;line-height:1.48;}
+.pt-badge{font-weight:600;font-size:12px;color:#386052;background:#ecf2ee;display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:20px}
+.pt-badge::before {content:'';border-radius:50%;height:7px;width:7px;background:currentColor;}
+.pt-badge.good{background:#e1f5ea;color:#166248}
+.pt-badge.warn{background:#fff2dc;color:#934507}
+.pt-badge.bad{background:#ffede8;color:#a52f17}
+.pt-box{border-radius:12px;background:#eff6f0;padding:14px 16px;font-size:14px;line-height:1.5;color:#32594b}
+.pt-box b{display:block;font-size:15px;margin-bottom:4px;color:var(--ink)}
+.pt-plane{background:white;padding:19px 21px;border:1px solid var(--line);border-radius:15px}
+.pt-lines>div{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px;color:var(--sub)}
+.pt-lines>div:last-child{border-bottom:0}
+.pt-lines b{color:var(--ink);text-align:right;font-weight:600}
+.st-key-map, .st-key-panel,.st-key-upload,.st-key-channel, .st-key-deck {background:#fff;border-color:var(--line);box-shadow:0 1px 2px #122e2004}
+.st-key-map [data-testid=stHorizontalBlock] {flex-wrap:nowrap!important;gap:11px!important}
+.st-key-map [data-testid=stColumn] {min-width:0!important;flex:1 1 0!important}
+.st-key-map button {border:1px solid #d8e5dd!important;background:#f8faf8;color:#234d40;align-items:flex-start;justify-content:flex-start;text-align:left;min-height:88px;position:relative;padding:13px 16px!important;box-shadow:none;border-radius:13px;overflow:hidden;}
+.st-key-map button p {font-weight:480;font-size:14px;line-height:1.45; text-align:left;}
+.st-key-map button strong {display:block;font-size:19px;font-weight:710;letter-spacing:-.45px;margin-bottom:5px;}
+.st-key-map button::after{content:"";background:currentColor;opacity:.65;mask:var(--pot) no-repeat center/contain;position:absolute;right:14px;top:calc(50% - 20px);width:42px;height:42px;}
+.st-key-map button[kind=primary]{background:#135a46;color:white;border-color:#135a46!important}
+.st-key-map button[kind=primary]::after{opacity:.95;}
+.st-key-map button:hover{background:#e1f4e7;color:#064833;border-color:#44946c!important}
+.st-key-map button:focus-visible{outline:3px solid #ec894f;outline-offset:2px}
+.st-key-page button {min-height:42px;box-shadow:none;}
+.st-key-page button p {font-size:15px;font-weight:600}
+.st-key-page [data-testid=stButtonGroup]{max-width:100%}
+.pt-kicker{display:flex;justify-content:space-between;gap:10px;color:#60796e;font-size:13px;line-height:1.5;flex-wrap:wrap}
+.pt-kicker b{color:#355949;font-weight:600}
+.pt-foot{color:#537367;font-size:13px;padding-top:11px;border-top:1px solid #d7e2da}
+.stApp [data-testid=stCaptionContainer] p{color:#466559!important;font-size:13px;opacity:1!important;}
+@media(max-width:895px){
+ .stMainBlockContainer{padding:2.05rem 1rem 2rem}
+ .pt-hero img{right:-4%;height:91%;top:6%}
+ .pt-count>div{padding:0 13px}
+ .st-key-map button::after{width:33px;right:9px}
+ .st-key-map button{padding:10px!important}
+}
+@media(max-width:700px){
+ .pt-hero{padding:18px 17px;border-radius:15px}
+ .pt-hero img{height:auto;width:235px;top:4px;right:-21px;mask-image:linear-gradient(to right,transparent 23%,black 63%)}
+ .pt-hero .wordmark{font-size:29px}
+ .pt-hero .cap {font-size:10px;letter-spacing:1px}
+ .pt-hero .sub {max-width:64%;font-size:13px}
+ .pt-count{grid-template-columns:repeat(2,1fr);row-gap:14px}
+ .pt-count>div:nth-child(even){border:0}
+ .pt-count strong{font-size:19px}
+ .pt-count span{font-size:12px}
+ .st-key-page button p{font-size:13px;}
+ .st-key-page button{padding:4px 8px;min-height:36px}
+ .st-key-map [data-testid=stHorizontalBlock]{gap:7px!important}
+ .st-key-map button{min-height:76px;padding:7px 8px!important;}
+ .st-key-map button strong {font-size:16px}
+ .st-key-map button p{font-size:12px}
+ .st-key-map button::after{width:22px;top:0;right:6px}
+}
+@media(max-width:380px){.st-key-map button::after{display:none}.st-key-page button p{font-size:12px}.pt-hero img{right:-40px}}
+
+
+.stApp [data-testid=stCaptionContainer], .stApp [data-testid=stCaptionContainer] * {color:#466559!important;opacity:1!important}
+.st-key-map button > div{width:100%}
+.st-key-map button p{padding-left:2px;}
+@media(max-width:470px){.st-key-map button::after{width:18px;top:-1px;right:5px}}
