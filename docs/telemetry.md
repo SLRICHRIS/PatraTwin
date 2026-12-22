@@ -1,6 +1,8 @@
 # Replaying observations
 
-For live data, use the [MQTT collector](collector.md). The offline importer checks existing device records and writes two SQLite tables. It has no network client, command queue or path to the pump. Device IDs in files are assertions, not proof of device identity. Authenticate publishers before connecting real equipment.
+For live data, use the [MQTT collector](collector.md). The offline importer checks existing device records and writes the event and receipt tables. It has no network client, command queue or path to the pump. Device IDs in files are assertions, not proof of device identity. Authenticate publishers before connecting real equipment.
+
+The [local field engine](field.md) accepts only records marked by the updated MQTT collector. A CLI import does not get a live marker. Use a separate database for imports.
 
 ## Import a local recording
 

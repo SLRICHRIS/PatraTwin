@@ -1,8 +1,14 @@
 # PatraTwin
 
-**A read-only Streamlit digital twin for nine greenhouse tomato plants.**
+**Nine greenhouse tomato twins with local field analysis and a read-only Streamlit dashboard.**
 
 Each pot has a fixed identifier, a root-zone probe, a mapped outlet and an independent record of observer-robot visits. On first launch the dashboard shows nine mapped pots and zero observations. A dash means the measurement is unavailable. The application never fills in a missing observation.
+
+## Local field engine
+
+A pot-specific water balance and Kalman filter estimate storage in millilitres. Ridge regression learns the remaining 30-minute error on measured no-water intervals. A probe-only model and a robot-assisted model face independent release checks. Verified water deliveries update the per-pot retention estimate. If evidence is uncertain, the engine withholds a proposed volume.
+
+Start with the [commissioning guide](docs/field.md), [forecast validation](docs/hybrid.md) and [watering review rules](docs/advice.md). No sample farm, model weights, default crop thresholds or simulated readings are included. All field functions require real, locally recorded evidence. No part of the dashboard controls hardware.
 
 ## First run
 
@@ -20,7 +26,7 @@ Open the URL Streamlit prints. For Windows, verification commands and public hos
 | View | What it shows |
 | --- | --- |
 | Greenhouse | Nine mapped pots, current root-zone moisture when fresh, recent robot coverage and source status |
-| Record | Channel, calibration, valve, latest recorded probe and robot values, and timestamped observations |
+| Record | Channel, calibration, outlet, robot visits and local field assessment with its evidence status |
 | History | Filtered measurements and separate probe and visit CSV exports |
 | Pipeline | Source, validation status, hardware assignments, blank CSV headers and recording review |
 
@@ -32,7 +38,10 @@ flowchart TD
     R["R01 · observer visits"] --> M
     M --> C["Collector and validation"]
     C --> D["SQLite event ledger"]
-    D --> L["Local Streamlit"]
+    D --> E["Per-pot field engine"]
+    W["Reviewed calibration and measured deliveries"] --> E
+    E --> L["Local Streamlit"]
+    D --> L
     D --> G["Read-only export service"]
     G --> H["HTTPS gateway"]
     H --> A["Public Streamlit"]
@@ -51,9 +60,9 @@ A field recording can be reviewed in **Pipeline** without a running gateway. The
 
 - A valid probe observation remains fresh for two minutes and a valid visit for ten minutes. These are first-pilot limits. All device times are UTC. Display times use Indian Standard Time.
 - An invalid sensor reading or a missed visit remains visible. No previous value silently replaces it. Out-of-order observations enter history without displacing newer readings.
-- The moisture percentage is a calibrated index unless the team establishes volumetric calibration. No reference thresholds, crop stage, health classification, disease diagnosis or dose is inferred.
-- The [forecast module](docs/forecasts.md) provides offline baselines and paired ridge fitting. It ships without training records or model weights. No forecast appears in the public view until the team validates a field model and integrates it.
-- There is no command publisher or watering control in this release. Hardware actuation, signed operator approval, delivery verification and robot navigation remain separate engineering work.
+- The moisture percentage is a probe index. Storage estimates require a separate reviewed per-pot conversion. The engine never supplies a growth stage or disease diagnosis.
+- The public feed and uploaded files support observation only. Local forecasts require a validated model released against the current profile. The original [offline baseline module](docs/forecasts.md) remains available for separate comparisons.
+- A local recommendation requires a validated forecast, explicit limits, adequate measured responses and an uncertainty check. Watering, pump interlocks and robot navigation remain external to this software.
 
 ## Engineering checks
 

@@ -1,4 +1,6 @@
-# Thirty-minute moisture forecasts
+# Offline moisture-index baselines
+
+This page describes the original comparison functions in `patratwin.forecast`. For the operational storage model, use the [local field guide](field.md) and [hybrid evaluation](hybrid.md). The field engine uses its own per-pot residual fit and release checks.
 
 The forecast asks what the same pot's probe would read in 30 minutes if no water were added. Measurements must share the same calibrated scale. The repository ships without training records, pretrained models or accuracy estimates. No forecast authorises watering.
 
