@@ -7,9 +7,21 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
+from math import hypot
 from sqlite3 import Connection
 
-from . import advice, balance, forecast, hybrid, telemetry
+from . import (
+    advice,
+    balance,
+    cultivation,
+    forecast,
+    hybrid,
+    monitor,
+    planning,
+    surveillance,
+    telemetry,
+    tomato,
+)
 from .evidence import (
     Delivery,
     Profile,
@@ -24,10 +36,10 @@ from .evidence import (
 from .twins import IST, PROBE_LIMIT, VISIT_LIMIT
 
 # Explicit protocol tolerances for a one-minute sampling schedule.
-JITTER = timedelta(seconds=15)
-MAX_GAP = timedelta(seconds=90)
+JITTER = surveillance.JITTER
+MAX_GAP = surveillance.MAX_GAP
 HORIZON = forecast.HORIZON
-VERSION = "pt-engine/v1"
+VERSION = surveillance.ENGINE
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,11 +108,18 @@ class Context:
     series: Series
     doses: list[Delivery]
     starts: list[datetime]
+    site: cultivation.Site
 
     @classmethod
     def load(cls, db, p, since, now):
         doses = history(db, p, now)
-        return cls(p, read_series(db, p, since, now), doses, [v.result.started_at for v in doses])
+        return cls(
+            p,
+            read_series(db, p, since, now),
+            doses,
+            [v.result.started_at for v in doses],
+            cultivation.Site.load(db, p, since, now),
+        )
 
 
 @dataclass(frozen=True)
@@ -109,9 +128,10 @@ class Estimate:
     filtered: balance.State
     physics: balance.State
     visit_id: str | None
+    trace: dict
 
 
-def dry_step(p: Profile, state: balance.State, dt: timedelta) -> balance.State:
+def dry_step(p: Profile, state: balance.State, dt: timedelta, rate: float) -> balance.State:
     """Only after the caller excludes all recorded watering and soak intervals."""
     hours = dt.total_seconds() / 3600
     return balance.advance(
@@ -120,15 +140,19 @@ def dry_step(p: Profile, state: balance.State, dt: timedelta) -> balance.State:
         hours=hours,
         inflow_ml=0,
         drainage_ml=p.drain_rate * hours,
-        et_ml=p.et_rate * hours,
+        et_ml=rate * hours,
     )
 
 
 def _check_segment(samples: list[Sample], cutoff: datetime):
     require(all(x.event["quality"] == "ok" for x in samples), "Invalid probe in the interval.")
-    require(all(x.received <= cutoff for x in samples), "Delayed evidence in the interval.")
     require(
-        all(b.at - a.at <= MAX_GAP for a, b in zip(samples, samples[1:])), "Gap in probe history."
+        all(x.at <= x.received <= min(cutoff, x.at + PROBE_LIMIT) for x in samples),
+        "Delayed evidence in the interval.",
+    )
+    require(
+        all(timedelta(0) < b.at - a.at <= MAX_GAP for a, b in zip(samples, samples[1:])),
+        "Gap in probe history.",
     )
 
 
@@ -147,13 +171,61 @@ def estimate(
     last = ctx.doses[j - 1]
     left = s.nearest(at - HORIZON)
     mid = s.nearest(at - HORIZON / 2)
+    require(
+        last.result.started_at >= ctx.site.reg.since, "Verify a delivery under this tomato stage."
+    )
     require(last.reviewed < s.probes[left].at, "Wait for 30 minutes of settled history.")
     require(at + HORIZON < p.end, "Profile expires before the forecast horizon.")
     samples = s.probes[left : k + 1]
     _check_segment(samples, issued)
+    site, crop = ctx.site, ctx.site.reg.crop
+    require(samples[0].at >= site.reg.since, "Wait for a complete tomato stage window.")
     state = balance.initial(p.cal, samples[0].event["moisture"])
+    innovations = []
     for a, b in zip(samples, samples[1:]):
-        state = balance.observe(dry_step(p, state, b.at - a.at), p.cal, b.event["moisture"])
+        demand, irradiance, _ = site.weather.exposure(a.at, b.at, issued)
+        rate = tomato.exposure_rate(crop, site.parameters(a.at), a.at, demand, irradiance)
+        prior = dry_step(p, state, b.at - a.at, rate)
+        reading = b.event["moisture"]
+        innovations.append((p.cal.to_ml(reading) - prior.ml) / hypot(prior.sd, p.cal.probe_sd_ml))
+        state = balance.observe(prior, p.cal, reading)
+    fault = monitor.sensor_check(innovations, [x.event["raw"] for x in samples])
+    if fault:
+        raise ValueError(fault)
+    i = site.weather.index(at, issued)
+    climate = site.weather.readings[i]
+    require((live_at or issued) - climate.at <= cultivation.MAX_AGE, "Stale greenhouse climate.")
+    params = site.parameters(at)
+    rate = tomato.et_rate(crop, params, climate)
+    # Conditional no-water outlook, holding only the last available climate constant.
+    physical = dry_step(p, state, HORIZON, rate)
+    trace = dict(
+        cultivar=crop.cultivar,
+        stage=crop.stage,
+        days_after_transplant=crop.days_after_transplant(at),
+        climate_id=site.weather.ids[i],
+        climate_utc=telemetry._utc(climate.at),
+        vpd_kpa=tomato.vpd_kpa(climate.air_c, climate.rh_pct),
+        radiation_w_m2=climate.radiation_w_m2,
+        et_ml_h=rate,
+        et_terms_ml_h=dict(
+            zip(
+                ("base", "vpd", "radiation"),
+                tomato.contributions(crop, params, climate),
+                strict=True,
+            )
+        ),
+        drainage_ml_h=p.drain_rate,
+        rls_updates=params.count,
+        physics_ml=physical.ml,
+        max_abs_innovation=max(map(abs, innovations)),
+        lower_ml=p.lower,
+        target_ml=p.target,
+        upper_ml=p.upper,
+        cap_ml=p.cap,
+        last_delivery_id=last.result.command_id,
+        crop_sha256=site.reg.digest,
+    )
     view = s.visit(at, issued)
     if live_at is not None and view and s.visit(live_at, live_at) is not view:
         # Do not silently reuse a superseded or aged visit after the anchor.
@@ -174,7 +246,7 @@ def estimate(
         leaf_c=v.get("leaf_C"),
         visit_age_min=(at - view.at).total_seconds() / 60 if view else None,
     )
-    return Estimate(f, state, dry_step(p, state, HORIZON), v.get("visit_id"))
+    return Estimate(f, state, physical, v.get("visit_id"), trace)
 
 
 def measured_window(ctx: Context, k: int, split_end: datetime) -> hybrid.Window:
@@ -182,14 +254,21 @@ def measured_window(ctx: Context, k: int, split_end: datetime) -> hybrid.Window:
     p, s = ctx.profile, ctx.series
     issue = s.probes[k]
     at = issue.at
+    require(surveillance.mature(at + HORIZON, split_end), "Late action receipt may cross split.")
     last = s.nearest(at + HORIZON)
     outcome = s.probes[last]
+    require(
+        not ctx.site.overlaps(at - HORIZON - JITTER, max(outcome.at, at + HORIZON)),
+        "Reserved weighing interval.",
+    )
     require(outcome.received < split_end, "Endpoint arrived after the split.")
     require(
         bisect_right(ctx.starts, max(at + HORIZON, outcome.at)) == bisect_right(ctx.starts, at),
         "Water added during forecast.",
     )
     _check_segment(s.probes[k : last + 1], outcome.received)
+    for reading in s.probes[k + 1 : last]:
+        p.cal.to_ml(reading.event["moisture"])
     # A packet arriving after a more recent probe was known was never a decision point.
     if k + 1 < len(s.probes):
         require(s.probes[k + 1].at > issue.received, "Late issue.")
@@ -235,6 +314,7 @@ def partition(ctx: Context, calibration: datetime, test: datetime, until: dateti
         }
         digest.update((canonical(body) + "\n").encode())
     return parts, {
+        "crop_sha256": ctx.site.reg.digest,
         "eligible": list(map(len, parts)),
         "exclusions": dict(excluded),
         "input_sha256": digest.hexdigest(),
@@ -276,6 +356,11 @@ def load_model(db: Connection, p: Profile, model_id: str, when: datetime) -> hyb
         data.get("engine") == VERSION and data.get("profile") == _fingerprint(p),
         "Model belongs to a different calibration or engine.",
     )
+    reg = cultivation.registered(db, p, when)
+    require(
+        data.get("audit", {}).get("crop_sha256") == reg.digest,
+        "Check the tomato stage and model binding.",
+    )
     model = hybrid.Model.from_dict(data["model"])
     require(model.plant_id == p.plant and model.validated, "Model failed independent validation.")
     require(model.test_end + HORIZON < stamp(row[1]) <= when, "Check model chronology.")
@@ -301,10 +386,40 @@ class Assessment:
     low_ml: float | None = None
     high_ml: float | None = None
     dose_ml: float | None = None
+    trace: dict | None = None
+    reference: dict | None = None
+    plan: dict | None = None
+    monitoring: dict | None = None
+    margin_ml: float | None = None
+    base_margin_ml: float | None = None
+
+
+def _reviewed_snapshot(db, plant, now, info, dose_ml):
+    """Read-only views may repeat only a fresh, identical logged recommendation."""
+    row = db.execute(
+        "SELECT id,body FROM field_decisions WHERE plant=? AND assessed BETWEEN ? AND ? "
+        "ORDER BY assessed DESC, id DESC LIMIT 1",
+        (plant, telemetry._utc(now - PROBE_LIMIT), telemetry._utc(now)),
+    ).fetchone()
+    if row is None or hashlib.sha256(row[1].encode()).hexdigest() != row[0]:
+        return False
+    saved = telemetry.decode_json(row[1])
+    return (
+        saved.get("engine") == VERSION
+        and saved.get("plant") == plant
+        and saved.get("status") == "review"
+        and saved.get("dose_ml") == dose_ml
+        and all(saved.get(key) == value for key, value in info.items())
+    )
 
 
 def assess(
-    db: Connection, plant: str, now: datetime, *, expected_probe: str | None = None
+    db: Connection,
+    plant: str,
+    now: datetime,
+    *,
+    expected_probe: str | None = None,
+    logging: bool = False,
 ) -> Assessment:
     """Never issue an action. Preserve independently useful state on abstention."""
     info = {}
@@ -312,6 +427,15 @@ def assess(
         p = active(db, plant, now)
         info["profile_id"] = p.id
         ctx = Context.load(db, p, now - HORIZON - PROBE_LIMIT - JITTER, now)
+        reg = ctx.site.reg
+        info.update(
+            reference=ctx.site.summary(),
+            trace=dict(
+                cultivar=reg.crop.cultivar,
+                stage=reg.crop.stage,
+                days_after_transplant=reg.crop.days_after_transplant(now),
+            ),
+        )
         require(ctx.series.probes, "Waiting for the first local probe.")
         sample = ctx.series.probes[-1]
         probe_id = sample.event["event_id"]
@@ -319,7 +443,11 @@ def assess(
             expected_probe is None or expected_probe == probe_id, "Probe changed. Refresh the view."
         )
         info["probe_id"] = probe_id
-        learned = advice.learn(plant, [d.result for d in ctx.doses], p.cal.probe_sd_ml)
+        learned = advice.learn(
+            plant,
+            [d.result for d in ctx.doses if d.result.started_at >= reg.since],
+            p.cal.probe_sd_ml,
+        )
         info.update(count=learned.count, gain=learned.gain)
         require(
             not ctx.doses or ctx.doses[-1].reviewed < sample.at,
@@ -333,7 +461,7 @@ def assess(
         info.update(estimate_ml=initial.ml, sd_ml=initial.sd)
         est = estimate(ctx, len(ctx.series.probes) - 1, sample.received, live_at=now)
         state = est.filtered
-        info.update(estimate_ml=state.ml, sd_ml=state.sd, visit_id=est.visit_id)
+        info.update(estimate_ml=state.ml, sd_ml=state.sd, visit_id=est.visit_id, trace=est.trace)
         review = db.execute(
             "SELECT model,when_utc FROM field_reviews WHERE profile=? "
             "ORDER BY when_utc DESC LIMIT 1",
@@ -349,11 +477,18 @@ def assess(
         pred = model.predict(est.features, est.physics.ml)
         require(pred.validated, "No validated model for the available inputs.")
         p.cal.to_index(pred.ml)
+        stats = surveillance.monitoring(db, p, review[0], pred.variant, pred.margin_ml, now)
+        info.update(model_id=review[0], variant=pred.variant, monitoring=stats.as_dict())
+        require(not stats.drift, stats.reason)
+        require(
+            not surveillance.blocked(db, p, review[0], now),
+            "Model suspended by a drift alarm. Review both variants.",
+        )
         decision = advice.advise(
             current_ml=state.ml,
             sd_ml=state.sd,
             forecast_ml=pred.ml,
-            margin_ml=pred.margin_ml,
+            margin_ml=stats.margin_ml,
             lower_ml=p.lower,
             target_ml=p.target,
             upper_ml=p.upper,
@@ -361,22 +496,72 @@ def assess(
             adaptation=learned,
         )
         require(
-            min(decision.low_ml, state.ml - 2 * state.sd) >= p.cal.storage_min_ml
-            and max(decision.high_ml, state.ml + 2 * state.sd) <= p.cal.storage_max_ml,
+            min(decision.low_ml, state.ml - advice.SD_MULTIPLIER * state.sd) >= p.cal.storage_min_ml
+            and max(decision.high_ml, state.ml + advice.SD_MULTIPLIER * state.sd)
+            <= p.cal.storage_max_ml,
             "Uncertainty extends outside the calibrated range.",
         )
         info.update(
-            model_id=review[0],
-            variant=pred.variant,
+            base_margin_ml=pred.margin_ml,
+            margin_ml=stats.margin_ml,
             forecast_ml=pred.ml,
             low_ml=decision.low_ml,
             high_ml=decision.high_ml,
             forecast_for=telemetry._utc(sample.at + HORIZON),
         )
-        if decision.status == "review":
-            require_clear_line(db, now)
+        est.trace.update(
+            terms_ml=pred.terms_ml,
+            state_allowance_ml=advice.SD_MULTIPLIER * state.sd,
+            min_retention=learned.low,
+            max_retention=learned.high,
+        )
+        if decision.status != "review":
+            return Assessment(plant, decision.reason, status=decision.status, **info)
+        require(info["reference"]["passed"], "Check independent scale validation before review.")
+        require_clear_line(db, now)
+        recent = [d for d in ctx.doses if d.result.started_at >= reg.since][
+            -advice.RECENT_RESPONSES :
+        ]
+        require(
+            all(
+                (d.result.settled_at - d.result.started_at).total_seconds() / 60
+                <= reg.response_minutes
+                for d in recent
+            ),
+            "A measured response exceeded the reviewed time bound.",
+        )
+        proposal = planning.plan(
+            current_ml=state.ml,
+            sd_ml=state.sd,
+            forecast_ml=pred.ml,
+            low_ml=decision.low_ml,
+            high_ml=decision.high_ml,
+            lower_ml=p.lower,
+            target_ml=p.target,
+            upper_ml=p.upper,
+            ceiling_ml=decision.dose_ml,
+            minimum_ml=reg.minimum,
+            increment_ml=reg.increment,
+            adaptation=learned,
+            storage_min_ml=p.cal.storage_min_ml,
+            storage_max_ml=p.cal.storage_max_ml,
+            # The forecast clock starts at capture, before the operator sees this reading.
+            settle_minutes=reg.response_minutes + (now - sample.at).total_seconds() / 60,
+        )
+        if not logging and proposal.dose_ml is not None:
+            require(
+                _reviewed_snapshot(
+                    db, plant, now, dict(info, plan=proposal.as_dict()), proposal.dose_ml
+                ),
+                "Run watch or inspect --log for this reading before reviewing a volume.",
+            )
+        info["plan"] = proposal.as_dict()
         return Assessment(
-            plant, decision.reason, status=decision.status, dose_ml=decision.dose_ml, **info
+            plant,
+            proposal.reason,
+            status="review" if proposal.dose_ml is not None else "hold",
+            dose_ml=proposal.dose_ml,
+            **info,
         )
     except ValueError as exc:
         return Assessment(plant, str(exc), **info)
