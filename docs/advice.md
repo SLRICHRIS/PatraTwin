@@ -2,6 +2,8 @@
 
 `patratwin.advice` has no network, database, approval or output controls. Its only numerical recommendation is a candidate volume for manual review. A hold is a request to inspect the evidence. It makes no claim about whether the plant needs immediate care.
 
+In the v2 field engine this candidate is an **upper limit**. The [planner](planning.md) must also pass independent scale, metering, lag and response checks. Only a fresh logged assessment can supply a volume for an operator.
+
 ## Before using a response
 
 Use only verified physical deliveries for the same pot, probe calibration, outlet mapping and growing medium. Use the actual measured volume and the storage readings before delivery and after the medium has settled. Keep the command ID, event IDs, original timestamps, calibration revision and measurement checks in the local ledger.

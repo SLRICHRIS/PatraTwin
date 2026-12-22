@@ -35,3 +35,9 @@ A zero-width margin fails the gate. Each candidate must cover at least 90% of it
 Call `model.predict(features, physics_ml)` for that pot only after the last tested endpoint. Check **the returned prediction's** `validated` flag and the calibrated range every time. A validated robot model can be unavailable on a visit gap. The fallback has its own gate. A failed candidate is for diagnostic review only.
 
 The release test influences model selection. Reserve later prospective measurements for independent reporting of the complete routing policy. A model selected after repeatedly inspecting its test results needs a fresh test period. This repository supplies no field rows, model weights or claims of accuracy.
+
+## Explanations and follow-up
+
+The v2 assessment records the climate ID, stage digest, per-pot update count, probe and visit identifiers, model ID and relevant storage limits. The physical balance in mL plus the regression intercept and each coefficient multiplied by its input sum to the unrounded forecast. The same computation is used during evaluation and operation. Signed contributions describe the fitted calculation. Correlated predictors can exchange importance, so these terms do not establish causes.
+
+Use [prospective monitoring](monitor.md) to follow the released forecast against later probe outcomes. The private ledger keeps the issue-time model margin separate from the additional two-state-SD policy allowance. Independent scale results evaluate the probe conversion separately.
