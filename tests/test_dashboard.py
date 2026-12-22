@@ -112,3 +112,68 @@ def test_upload_cannot_change_other_session(ui):
     second = AppTest.from_file(str(APP)).run()
     assert "upload_batch" not in second.session_state
     assert not second.exception
+
+
+def _html_body(app):
+    return " ".join(item.proto.body for item in app.get("html"))
+
+
+def test_disconnected_engine_explains_each_gate_without_a_volume(ui):
+    for page in ("Record", "Greenhouse"):
+        ui.get("segmented_control")[0].set_value(page).run()
+        assert not ui.exception
+        body = _html_body(ui)
+        assert "On hold" in body and "Withheld" in body
+        assert "verified local ledger" in body
+        assert "Candidate for review only" not in body
+        explainer = " ".join(item.value for item in ui.markdown)
+        for step in (
+            "Water balance",
+            "State estimation",
+            "Hybrid prediction",
+            "Uncertainty checks",
+            "Response learning",
+        ):
+            assert step in explainer
+
+
+def test_empty_local_ledger_holds_in_both_views(ui, monkeypatch, tmp_path):
+    path = tmp_path / "private.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        telemetry.initialize(db)
+    before = path.read_bytes()
+    monkeypatch.setenv("PATRA_DB", str(path))
+    for page in ("Greenhouse", "Record"):
+        ui.get("segmented_control")[0].set_value(page).run()
+        assert not ui.exception
+        body = _html_body(ui)
+        assert "Waiting for a local reading from CH05" in body
+        assert "On hold" in body and "Withheld" in body
+        assert str(path) not in body and "Candidate for review only" not in body
+    assert path.read_bytes() == before
+
+
+def test_source_change_revokes_engine_access(ui, monkeypatch, tmp_path):
+    path = tmp_path / "private.sqlite"
+    with closing(sqlite3.connect(path)) as db:
+        telemetry.initialize(db)
+    monkeypatch.setenv("PATRA_DB", str(path))
+    ui.run()
+    assert "Waiting for a local reading" in _html_body(ui)
+
+    # Even a misleading upload label must never give a session the local ledger path.
+    ui.session_state.upload_batch = sources.Batch("Local ledger")
+    for page in ("Greenhouse", "Record"):
+        ui.get("segmented_control")[0].set_value(page).run()
+        assert not ui.exception
+        assert "verified local ledger" in _html_body(ui)
+        assert "Waiting for a local reading" not in _html_body(ui)
+    del ui.session_state["upload_batch"]
+
+    # A conflicting feed setting closes the gate before any network request.
+    monkeypatch.setenv("PATRA_FEED_TOKEN", "private-token")
+    ui.run()
+    assert not ui.exception
+    body = _html_body(ui)
+    assert "verified local ledger" in body and "On hold" in body
+    assert "private-token" not in body and str(path) not in body
