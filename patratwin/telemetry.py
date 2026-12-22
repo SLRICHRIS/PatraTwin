@@ -57,7 +57,7 @@ def _transaction(db: sqlite3.Connection):
 
 
 def initialize(db: sqlite3.Connection) -> None:
-    """Create only the telemetry tables, preserving unrelated transactions."""
+    """Create the observation and provenance tables, preserving unrelated transactions."""
     with _transaction(db):
         db.execute("""
             CREATE TABLE IF NOT EXISTS telemetry_events (
@@ -66,6 +66,9 @@ def initialize(db: sqlite3.Connection) -> None:
                 received_utc TEXT NOT NULL, visit_id TEXT UNIQUE, body TEXT NOT NULL,
                 UNIQUE (plant_id, kind, captured_utc)
             )""")
+        # Only a newly committed collector receipt can earn this marker.
+        db.execute("""CREATE TABLE IF NOT EXISTS collector_events (
+                    event_id TEXT PRIMARY KEY NOT NULL)""")
         db.execute("""
             CREATE TABLE IF NOT EXISTS telemetry_audit (
                 receipt INTEGER PRIMARY KEY, received_utc TEXT NOT NULL,

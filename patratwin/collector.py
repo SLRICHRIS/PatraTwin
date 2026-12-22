@@ -92,7 +92,12 @@ def on_message(client: mqtt.Client, database: Path, message: mqtt.MQTTMessage) -
         except ValueError as exc:
             status = telemetry.reject_transport(db, received, str(exc))
         else:
-            status = telemetry.ingest(db, payload, received)
+            # Atomically distinguish authenticated broker intake from file imports.
+            # A replay cannot upgrade an earlier import into field evidence.
+            with telemetry._transaction(db):
+                status = telemetry.ingest(db, payload, received)
+                if status in ("accepted", "late"):
+                    db.execute("INSERT INTO collector_events VALUES (?)", (payload["event_id"],))
     if message.qos in (1, 2) and client.ack(message.mid, message.qos) != mqtt.MQTT_ERR_SUCCESS:
         raise ConnectionError("Broker acknowledgment failed")
     LOG.info("Receipt %s", status)

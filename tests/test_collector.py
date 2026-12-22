@@ -78,6 +78,7 @@ def test_ack_follows_commit_and_redelivery_has_no_second_effect(db_path):
     assert verified == [["accepted"], ["accepted", "duplicate"]]
     with closing(sqlite3.connect(db_path)) as con:
         assert con.execute("SELECT count(*) FROM telemetry_events").fetchone() == (1,)
+        assert con.execute("SELECT count(*) FROM collector_events").fetchone() == (1,)
 
 
 @pytest.mark.parametrize(
@@ -210,3 +211,26 @@ def test_verified_tls_and_persistent_client(config, monkeypatch):
     assert kwargs["properties"].SessionExpiryInterval == 86400
     assert kwargs["properties"].MaximumPacketSize == 8192
     client.disconnect.assert_called_once()
+
+
+def test_existing_import_cannot_gain_collector_provenance_on_replay(db_path):
+    from datetime import UTC, datetime
+
+    message = _packet()
+    with closing(sqlite3.connect(db_path)) as con:
+        assert t.ingest(con, c._decode(message), datetime.now(UTC)) == "accepted"
+    client = Mock()
+    client.ack.return_value = mqtt.MQTT_ERR_SUCCESS
+    c.on_message(client, db_path, message)
+    with closing(sqlite3.connect(db_path)) as con:
+        assert con.execute("SELECT count(*) FROM collector_events").fetchone() == (0,)
+
+
+def test_missing_provenance_table_rolls_back_entire_receipt(db_path):
+    with closing(sqlite3.connect(db_path)) as con:
+        con.execute("DROP TABLE collector_events")
+    client = Mock()
+    with pytest.raises(sqlite3.Error):
+        c.on_message(client, db_path, _packet())
+    client.ack.assert_not_called()
+    assert not _receipts(db_path)
