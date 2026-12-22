@@ -128,13 +128,45 @@ def test_disconnected_engine_explains_each_gate_without_a_volume(ui):
         assert "Candidate for review only" not in body
         explainer = " ".join(item.value for item in ui.markdown)
         for step in (
+            "Tomato profile",
             "Water balance",
             "State estimation",
             "Hybrid prediction",
             "Uncertainty checks",
             "Response learning",
+            "Watering review",
         ):
             assert step in explainer
+        assert "conditional watering comparisons" not in " ".join(
+            item.label.lower() for item in ui.expander
+        )
+        assert not ui.table
+
+
+def test_private_panels_accept_missing_evidence_without_creating_a_comparison():
+    def empty():
+        from patratwin import ui
+        from patratwin.engine import Assessment
+
+        ui._trace_panel({})
+        ui._check_panel(Assessment("P1", ""))
+        ui._comparison_panel({}, False)
+
+    app = AppTest.from_function(empty).run()
+    assert not app.exception
+    assert "Cultivar" in _html_body(app)
+    assert "Held-out weighings" in _html_body(app)
+    assert "Candidate for review only" not in _html_body(app)
+    assert not app.table
+
+
+def test_meter_format_preserves_decimal_increments_and_skips_missing_values():
+    from patratwin.ui import _quantity
+
+    for tick in (0.01, 0.3, 1.25):
+        assert _quantity(tick, " mL", "") == f"{tick} mL"
+    for missing in (None, True, float("nan"), float("inf")):
+        assert _quantity(missing, " mL") == "—"
 
 
 def test_empty_local_ledger_holds_in_both_views(ui, monkeypatch, tmp_path):

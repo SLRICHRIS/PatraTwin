@@ -11,6 +11,7 @@ import streamlit as st
 
 from . import evidence
 from .engine import Assessment, assess
+from .monitor import CHECK_WINDOW
 from .sources import Batch, SourceError, csv_bytes, parse
 from .twins import IST, PLANTS, Twin, captured
 
@@ -125,10 +126,14 @@ def _assessment(twin: Twin, path: str) -> Assessment:
         if view.status != "hold" and view.probe_id != probe_id:
             return failure
         if view.status == "review":
-            if view.dose_ml is None or not isfinite(view.dose_ml) or view.dose_ml <= 0:
+            if (
+                type(view.dose_ml) not in (float, int)
+                or not isfinite(view.dose_ml)
+                or view.dose_ml <= 0
+                or not view.plan
+                or view.plan.get("dose_ml") != view.dose_ml
+            ):
                 return failure
-            if view.dose_ml < 0.1:
-                return Assessment(twin.plant, "The proposed volume is below display precision.")
         return view
     except Exception:
         # Do not expose a local path, evidence payload or database exception to the UI.
@@ -146,14 +151,198 @@ def _forecast_text(view: Assessment) -> str:
 def _explain_engine():
     with st.expander("How the local digital twin works"):
         st.markdown(
-            "**Water balance** accounts for inflow, drainage and evapotranspiration.  \n"
-            "**State estimation** combines that balance with calibrated probe readings.  \n"
-            "**Hybrid prediction** learns from measured errors to estimate storage after "
-            "30 minutes without watering.  \n"
-            "**Uncertainty checks** withhold a volume when the evidence is ambiguous.  \n"
-            "**Response learning** updates each pot’s retention estimate after verified deliveries."
+            "**Tomato profile** links each pot to its cultivar, observed growth stage and "
+            "measured canopy.  \n"
+            "**Water balance** uses greenhouse humidity, air temperature and irradiance to "
+            "estimate water loss alongside metered inflow and reviewed drainage rates.  \n"
+            "**State estimation** combines the balance with a calibrated probe and checks for "
+            "jumps, drift and stuck readings. Separate weighings check storage accuracy.  \n"
+            "**Hybrid prediction** adds a learned correction to the 30-minute no-water "
+            "forecast. The local record can show each contribution.  \n"
+            "**Uncertainty checks** track forecast errors, interval coverage and bias. "
+            "Insufficient evidence or an alarm can block review.  \n"
+            "**Response learning** estimates retention after verified metered deliveries.  \n"
+            "**Watering review** compares no water, one pulse now and a possible delay. "
+            "Only a unique immediate choice can go to a local operator for review."
         )
-        st.caption("This dashboard cannot approve watering or send a command.")
+        st.caption(
+            "Public feeds and uploaded files show observations only. "
+            "This dashboard cannot approve watering or send a command."
+        )
+
+
+def _quantity(value, unit="", spec=".2f"):
+    if type(value) not in (int, float) or not isfinite(value):
+        return "—"
+    return f"{value:{spec}}{unit}"
+
+
+def _local_time(value):
+    if not value:
+        return "—"
+    try:
+        at = datetime.fromisoformat(value)
+        return at.astimezone(IST).strftime("%d %b, %H:%M:%S") if at.tzinfo else "—"
+    except (ValueError, TypeError, OverflowError):
+        return "—"
+
+
+def _terms(values: dict, unit: str):
+    labels = {
+        "vpd": "Vapour pressure deficit",
+        "physics": "Water balance",
+        "change_15m": "Change over 15 minutes",
+        "change_30m": "Change over 30 minutes",
+        "hour_sin": "Time of day · sine",
+        "hour_cos": "Time of day · cosine",
+        "air_c": "Air temperature",
+        "rh_pct": "Relative humidity",
+        "light_klx": "Illuminance",
+        "leaf_minus_air_c": "Leaf minus air temperature",
+        "visit_age_min": "Age of robot visit",
+    }
+    lines(
+        {
+            labels.get(name, name.replace("_", " ").capitalize()): _quantity(value, unit, "+.3f")
+            for name, value in values.items()
+        }
+    )
+
+
+def _trace_panel(trace: dict):
+    with st.expander("Tomato profile and greenhouse climate"):
+        crop, weather = st.columns(2)
+        with crop:
+            lines(
+                {
+                    "Cultivar": trace.get("cultivar") or "—",
+                    "Growth stage": (trace.get("stage") or "—").replace("_", " ").capitalize(),
+                    "Days after transplant": _quantity(trace.get("days_after_transplant"), "", "d"),
+                    "Water-loss model updates": _quantity(trace.get("rls_updates"), "", "d"),
+                }
+            )
+        with weather:
+            lines(
+                {
+                    "Climate record": trace.get("climate_id") or "—",
+                    "Climate capture · IST": _local_time(trace.get("climate_utc")),
+                    "Vapour pressure deficit": _quantity(trace.get("vpd_kpa"), " kPa"),
+                    "Irradiance": _quantity(trace.get("radiation_w_m2"), " W/m²"),
+                }
+            )
+
+    if trace.get("et_terms_ml_h") or trace.get("terms_ml"):
+        with st.expander("Water loss and forecast contributions"):
+            loss, forecast = st.columns(2)
+            with loss:
+                st.markdown("**Estimated evapotranspiration**")
+                if trace.get("et_terms_ml_h"):
+                    _terms(trace["et_terms_ml_h"], " mL/h")
+                lines(
+                    {
+                        "Evapotranspiration rate": _quantity(trace.get("et_ml_h"), " mL/h"),
+                        "Drainage rate": _quantity(trace.get("drainage_ml_h"), " mL/h"),
+                        "Balance forecast · 30 min": _quantity(trace.get("physics_ml"), " mL"),
+                    }
+                )
+                st.caption("The balance forecast holds the latest greenhouse climate constant.")
+                if trace.get("target_ml") is not None:
+                    st.markdown("**Reviewed storage limits**")
+                    lines(
+                        {
+                            "Low threshold": _quantity(trace.get("lower_ml"), " mL"),
+                            "Target": _quantity(trace.get("target_ml"), " mL"),
+                            "Upper limit": _quantity(trace.get("upper_ml"), " mL"),
+                        }
+                    )
+            with forecast:
+                st.markdown("**Storage after 30 minutes without watering**")
+                if trace.get("terms_ml"):
+                    _terms(trace["terms_ml"], " mL")
+                    st.caption(
+                        "The balance and signed corrections add up to the forecast before "
+                        "display rounding. These contributions do not establish causation."
+                    )
+                else:
+                    st.caption("Waiting for an eligible forecast.")
+
+
+def _check_panel(view: Assessment):
+    ref, monitor = view.reference or {}, view.monitoring or {}
+    with st.expander("Independent weighing and forecast checks"):
+        scale, model = st.columns(2)
+        with scale:
+            st.markdown("**Probe against scale**")
+            lines(
+                {
+                    "Held-out weighings": _quantity(ref.get("count"), "", "d"),
+                    "Mean absolute error": _quantity(ref.get("mae_ml"), " mL"),
+                    "Mean bias · probe minus scale": _quantity(ref.get("bias_ml"), " mL", "+.2f"),
+                    "Largest absolute error": _quantity(ref.get("worst_ml"), " mL"),
+                    "Approved tolerance": _quantity(ref.get("tolerance_ml"), " mL"),
+                    "Reference check": {True: "Passed", False: "Pending or outside tolerance"}.get(
+                        ref.get("passed"), "—"
+                    ),
+                }
+            )
+            st.caption("These checks use separate weighings reserved for validation.")
+        with model:
+            st.markdown("**Forecast reliability**")
+            lines(
+                {
+                    "Peak probe discrepancy": _quantity(
+                        (view.trace or {}).get("max_abs_innovation"), " SD"
+                    ),
+                    "Scored forecasts": _quantity(monitor.get("count"), "", "d"),
+                    "Recent interval coverage": _quantity(monitor.get("coverage"), "", ".1%"),
+                    "Release margin": _quantity(view.base_margin_ml, " mL"),
+                    "Current margin": _quantity(
+                        view.margin_ml if view.margin_ml is not None else monitor.get("margin_ml"),
+                        " mL",
+                    ),
+                    "State allowance": _quantity(
+                        (view.trace or {}).get("state_allowance_ml"), " mL"
+                    ),
+                    "Outcomes in margin window": _quantity(monitor.get("window_count"), "", "d"),
+                    "First drift alarm · outcome": _quantity(monitor.get("alarm_at"), "", "d"),
+                }
+            )
+            if monitor.get("drift"):
+                box("Forecast review required", monitor.get("reason") or "Drift alarm")
+            st.caption(
+                f"Coverage uses the original forecast margins for up to {CHECK_WINDOW} "
+                "recent outcomes. The storage range also includes state uncertainty."
+            )
+
+
+def _comparison_panel(plan: dict, review: bool):
+    labels = {"none": "No water", "now": "One pulse now", "later": "One pulse after 15 min"}
+    rows = []
+    for s in plan.get("scenarios") or ():
+        if s.get("timing") not in labels:
+            continue
+        row = {"Alternative": labels[s["timing"]]}
+        if review:
+            row["Compared volume · mL"] = _quantity(s.get("dose_ml"), "", "")
+        for label, prefix in (("15 min · mL", "mid"), ("30 min · mL", "end")):
+            lo = _quantity(s.get(prefix + "_low_ml"))
+            hi = _quantity(s.get(prefix + "_high_ml"))
+            row[label] = f"{lo}–{hi}" if "—" not in (lo, hi) else "—"
+        row["Score · mL"] = _quantity(s.get("cost_ml"))
+        row["Tied volumes"] = {True: "Yes", False: "No"}.get(s.get("tied"), "—")
+        rows.append(row)
+    if rows:
+        with st.expander("Conditional watering comparisons"):
+            st.caption(
+                "These are conditional storage bounds. No water is scheduled. "
+                "The midpoint assumes a linear no-water trend. Each pulse reserves "
+                "full headroom and receives retention credit only after settling."
+            )
+            st.table(rows)
+            st.caption(
+                "Lower scores favour smaller target errors, less shortfall and less water "
+                "lost. A tie or a delayed choice requires fresh evidence."
+            )
 
 
 def _field_record(twin: Twin, path: str):
@@ -180,19 +369,20 @@ def _field_record(twin: Twin, path: str):
                 if view.low_ml is not None and view.high_ml is not None
                 else "—",
                 "Model inputs": model,
-                "Forecast for · IST": datetime.fromisoformat(view.forecast_for)
-                .astimezone(IST)
-                .strftime("%d %b, %H:%M:%S")
-                if view.forecast_for
-                else "—",
+                "Forecast for · IST": _local_time(view.forecast_for),
             }
             if view.status == "review":
-                # Floor to tenths using the exact binary fraction, never round a volume up.
-                numerator, denominator = view.dose_ml.as_integer_ratio()
-                whole, tenth = divmod(numerator * 10 // denominator, 10)
-                rows["Candidate for review only"] = f"{whole}.{tenth} mL"
+                # Preserve the planner's meter grid. Rounding could invalidate the dose.
+                rows["Candidate for review only"] = _quantity(view.dose_ml, " mL", "")
             lines(rows)
         box(_field_status(view), view.reason)
+        if path:
+            if view.trace:
+                _trace_panel(view.trace)
+            if view.reference or view.monitoring:
+                _check_panel(view)
+            if view.plan:
+                _comparison_panel(view.plan, view.status == "review")
         _explain_engine()
 
 
