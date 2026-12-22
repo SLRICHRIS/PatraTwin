@@ -5,17 +5,33 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import closing, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import balance, telemetry
+from . import balance, telemetry, tomato
 from .advice import Response
 from .twins import PLANTS, PROBE_LIMIT, captured
 
 # Only the local operator process can import reviewed evidence. There are
 # deliberately no default crop thresholds, calibration curves or loss rates.
+CULTIVATION_FIELDS = {
+    "crop": [f.name for f in fields(tomato.Crop)]
+    + (
+        "cycle_id reviewer evidence_id station_id minimum_ml increment_ml "
+        "response_upper_minutes max_reference_error_ml"
+    ).split(),
+    "climate": (
+        "plant_id profile_id event_id station_id captured_utc air_c rh_pct radiation_w_m2"
+    ).split(),
+    "weighing": (
+        "plant_id profile_id event_id scale_id evidence_id reviewer purpose before_id after_id "
+        "start_utc end_utc start_g end_g nonwater_g density_g_ml drainage_ml undisturbed no_water"
+    ).split(),
+}
+
 FIELDS = {
+    **CULTIVATION_FIELDS,
     "profile": (
         "profile_id plant_id calibration_id map_rev reviewer evidence_id valid_from valid_until "
         "index_min index_max storage_min_ml storage_max_ml probe_sd_ml process_sd_ml_sqrt_h "
@@ -36,6 +52,7 @@ def ledger(path: str | Path, *, write: bool = False):
     uri = Path(path).resolve(strict=True).as_uri() + ("?mode=rw" if write else "?mode=ro")
     with closing(sqlite3.connect(uri, uri=True, timeout=3)) as db, db:
         db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("PRAGMA foreign_keys=ON")
         if not write:
             db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -155,9 +172,9 @@ def active(db, plant: str, now: datetime) -> Profile:
         "Register a reviewed field calibration on the local ledger.",
     )
     row = db.execute(
-        "SELECT body, registered, id FROM field_profiles WHERE plant=? AND registered<=? "
+        "SELECT body, registered, id FROM field_profiles WHERE plant=? "
         "ORDER BY registered DESC LIMIT 1",
-        (plant, telemetry._utc(now)),
+        (plant,),
     ).fetchone()
     require(row, "No field calibration for this pot.")
     p = Profile.parse(telemetry.decode_json(row[0]))
@@ -280,6 +297,7 @@ def require_clear_line(db, began: datetime):
 def record(db, kind: str, data: dict, now: datetime) -> str:
     """Append exactly once under the caller's IMMEDIATE transaction."""
     check_fields(kind, data)
+    require(kind not in CULTIVATION_FIELDS, "Use the cultivation evidence recorder.")
     when, plant, body = telemetry._utc(now), data["plant_id"], canonical(data)
     if kind == "profile":
         prof = Profile.parse(data)
@@ -322,12 +340,6 @@ def record(db, kind: str, data: dict, now: datetime) -> str:
     else:
         p = active(db, plant, now)
         require(p.id == data["profile_id"], "Inactive profile")
-        # An as-of read may recover a superseded profile. A clock rollback
-        # must never permit a new delivery under that older registration.
-        newest = db.execute(
-            "SELECT MAX(registered) FROM field_profiles WHERE plant=?", (plant,)
-        ).fetchone()[0]
-        require(newest <= when, "Ledger clock precedes the latest profile")
         if kind == "start":
             began = stamp(data["started_utc"])
             require(data["valve_id"] == "V0" + plant[1], "Wrong valve")
